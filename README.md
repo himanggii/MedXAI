@@ -115,10 +115,8 @@ An end-to-end medical imaging AI system that classifies chest X-rays across **18
 │  └──────────────────────────────────────────────────────┘        │
 │                                                                  │
 │  ┌─── Auth ─────────────────────────────────────────────┐        │
-│  │ jwt_handler      Token creation + HttpOnly cookies    │        │
-│  │ password          bcrypt hashing                      │        │
-│  │ user_store        Postgres user / session CRUD        │        │
-│  │ dependencies      AuthRequired / AdminRequired deps   │        │
+│  │ Token management, password hashing, session CRUD      │        │
+│  │ Role-based access guards (AuthRequired / AdminOnly)   │        │
 │  └──────────────────────────────────────────────────────┘        │
 └────────────┬─────────────────────────┬───────────────────────────┘
              │                         │
@@ -139,7 +137,7 @@ An end-to-end medical imaging AI system that classifies chest X-rays across **18
 | **Backend** | FastAPI, Gunicorn, Uvicorn, Pydantic v2 |
 | **ML / DL** | PyTorch, MONAI, TorchXRayVision, timm, scikit-learn, scikit-image |
 | **Explainability** | Grad-CAM, SHAP, OpenCV (bounding box extraction) |
-| **Auth** | JWT (HS256), bcrypt / passlib, HttpOnly cookies, slowapi rate limiting |
+| **Auth** | JWT, HttpOnly cookies, rate limiting |
 | **Database** | PostgreSQL 16, Redis |
 | **Experiment Tracking** | MLflow |
 | **Deployment** | Docker, Docker Compose, nginx, Render.com Blueprint, Hugging Face Spaces |
@@ -189,10 +187,6 @@ medxai-main/
 │   │   ├── app.py                 # Application factory + lifespan
 │   │   ├── dependencies.py        # AppState + shared dependencies
 │   │   ├── auth/                  # Authentication subsystem
-│   │   │   ├── jwt_handler.py     # Token creation + HttpOnly cookies
-│   │   │   ├── password.py        # bcrypt password hashing
-│   │   │   ├── user_store.py      # Postgres user / session CRUD
-│   │   │   └── dependencies.py    # AuthRequired / AdminRequired guards
 │   │   ├── routers/               # API route handlers
 │   │   │   ├── auth.py            # /v1/auth/* (login, logout, refresh, me, register)
 │   │   │   ├── predict.py         # /v1/predict (image → classification)
@@ -270,9 +264,7 @@ medxai-main/
 │   ├── Dockerfile.frontend        # React → nginx multi-stage image
 │   ├── docker-compose.yml         # Full stack: frontend + API + Postgres + Redis
 │   ├── nginx.conf                 # Reverse proxy + security headers
-│   ├── gunicorn.conf.py           # Worker / timeout / preload config
-│   ├── init.sql                   # Database schema bootstrap
-│   └── .env.example               # Deployment env template
+│   └── gunicorn.conf.py           # Worker / timeout / preload config
 │
 ├── bundles/                       # MONAI Bundle export directory
 ├── models/                        # Saved model checkpoints
@@ -332,7 +324,11 @@ pip install -e ".[dev]"
 
 # Copy the environment template and configure
 cp .env.example .env
-
+# Edit .env — at minimum set:
+#   JWT_SECRET_KEY=$(openssl rand -hex 32)
+#   MEDXAI_ADMIN_EMAIL=<your-dev-email>
+#   MEDXAI_ADMIN_PASSWORD=<your-dev-password>
+```
 
 ### 3. Start the Backend Server
 
@@ -343,6 +339,12 @@ uvicorn src.serve.app:app --reload --port 8000
 # Or use the Makefile shortcut:
 make serve
 ```
+
+> **Dev mode (no Postgres):** When `DATABASE_URL` is not set, the backend falls back to an in-memory store. To enable login, set `MEDXAI_ADMIN_EMAIL` and `MEDXAI_ADMIN_PASSWORD` in your `.env` file.
+>
+> ⚠️ **Use strong, unique credentials — even in development.**
+
+The API will be available at **http://localhost:8000**. Visit **http://localhost:8000/docs** for the interactive Swagger documentation.
 
 ### 4. Set Up the Frontend
 
@@ -357,7 +359,7 @@ The frontend will be available at **http://localhost:4000** and automatically pr
 ### 5. Open the Application
 
 Navigate to **http://localhost:4000** in your browser. You can:
-1. **Log in** with the dev credentials 
+1. **Log in** with the credentials you set in `.env`
 2. **Upload** a chest X-ray image (JPEG or PNG)
 3. **View results** — classification probabilities, Grad-CAM heatmaps, severity ranking
 4. **Ask questions** in the AI chat panel about the diagnosis
@@ -613,15 +615,15 @@ The `frontend/vercel.json` is pre-configured for deploying just the frontend to 
 
 | Layer | Implementation |
 |---|---|
-| **Auth tokens** | JWT (HS256) in **HttpOnly cookies** — tokens are never exposed to JavaScript |
-| **Password storage** | bcrypt hashing via `passlib` |
-| **Session rotation** | Refresh token is rotated on every `/auth/refresh` call |
-| **Rate limiting** | `slowapi` — configurable per-route (e.g., `5/minute` on login) |
-| **Secure headers** | nginx: `X-Frame-Options`, `Content-Security-Policy`, `X-Content-Type-Options` |
-| **File uploads** | MIME type validation + 50 MB size cap |
-| **RBAC** | `user` / `clinician` / `admin` roles enforced via FastAPI `Depends` guards |
-| **CORS** | Configurable origin allowlist (`CORS_ORIGINS` env var) |
-| **CSRF** | `starlette-csrf` middleware |
+| **Auth tokens** | JWT in **HttpOnly cookies** — tokens are never exposed to JavaScript |
+| **Password storage** | Industry-standard hashing (salted + stretched) |
+| **Session rotation** | Refresh token is rotated on every refresh call |
+| **Rate limiting** | Configurable per-route rate limiting (e.g., login endpoints) |
+| **Secure headers** | Reverse proxy enforces security headers (frame options, CSP, content-type) |
+| **File uploads** | MIME type validation + size cap |
+| **RBAC** | `user` / `clinician` / `admin` roles with route-level enforcement |
+| **CORS** | Configurable origin allowlist |
+| **CSRF** | Cross-site request forgery protection enabled |
 
 ---
 
@@ -685,11 +687,11 @@ make fmt
 | `MEDXAI_ARCH` | No | `efficientnet_b3` | Model architecture |
 | `MEDXAI_IMAGE_SIZE` | No | `320` | Input image size (square) |
 | `MEDXAI_OOD_ENABLED` | No | `false` | Enable CLIP out-of-distribution detection |
-| `MEDXAI_ADMIN_SECRET` | No | — | Admin header secret for bootstrap operations |
+| `MEDXAI_ADMIN_SECRET` | No | — | Admin bootstrap secret (keep private) |
 | `OPENAI_API_KEY` | No | — | OpenAI API key for chat assistant (GPT fallback) |
 | `HF_TOKEN` | No | — | Hugging Face token for gated model downloads |
 | `WEB_CONCURRENCY` | No | `2` | Number of Gunicorn workers |
-| `CORS_ORIGINS` | No | `localhost:4000,3000` | Comma-separated allowed CORS origins |
+| `CORS_ORIGINS` | No | — | Comma-separated allowed CORS origins |
 | `ENVIRONMENT` | No | `production` | `dev`, `staging`, or `production` |
 
 See [`.env.example`](.env.example) for the full annotated list.
