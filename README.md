@@ -332,9 +332,7 @@ pip install -e ".[dev]"
 
 # Copy the environment template and configure
 cp .env.example .env
-# Edit .env — at minimum set JWT_SECRET_KEY:
-#   JWT_SECRET_KEY=$(openssl rand -hex 32)
-```
+
 
 ### 3. Start the Backend Server
 
@@ -345,14 +343,6 @@ uvicorn src.serve.app:app --reload --port 8000
 # Or use the Makefile shortcut:
 make serve
 ```
-
-> **Dev mode (no Postgres):** When `DATABASE_URL` is not set, the backend automatically uses an in-memory store with a hardcoded dev account:
-> - Email: `admin@medicalxai.local`
-> - Password: `admin123`
->
-> ⚠️ **Never expose this in production.**
-
-The API will be available at **http://localhost:8000**. Visit **http://localhost:8000/docs** for the interactive Swagger documentation.
 
 ### 4. Set Up the Frontend
 
@@ -367,7 +357,7 @@ The frontend will be available at **http://localhost:4000** and automatically pr
 ### 5. Open the Application
 
 Navigate to **http://localhost:4000** in your browser. You can:
-1. **Log in** with the dev credentials (`admin@medicalxai.local` / `admin123`)
+1. **Log in** with the dev credentials 
 2. **Upload** a chest X-ray image (JPEG or PNG)
 3. **View results** — classification probabilities, Grad-CAM heatmaps, severity ranking
 4. **Ask questions** in the AI chat panel about the diagnosis
